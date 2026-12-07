@@ -1,30 +1,58 @@
+import os
+
 try:
     from api import API
     from storage.fake_db import FakeDB
-    # from storage.postgres_db import PostgresDB
-    # from storage.mongo_db import MongoDB
 except ModuleNotFoundError:
     from python_news_app.api import API
     from python_news_app.storage.fake_db import FakeDB
-    # from python_news_app.storage.postgres_db import PostgresDB
-    # from python_news_app.storage.mongo_db import MongoDB
 
 
 def create_app(db=None):
-    """Собирает приложение. Для проверки используется FakeDB."""
+    """Собирает приложение. По умолчанию используется FakeDB."""
     return API(db or FakeDB())
 
 
-def main():
-    # Проверка/запуск по умолчанию идет в связке с фейковой БД.
-    db = FakeDB()
+def make_db():
+    """Выбирает хранилище по переменной окружения NEWS_DB.
 
-    # Для реальных БД достаточно заменить реализацию:
-    # db = PostgresDB("postgres://postgres:postgres@localhost:5432/posts")
-    # db = MongoDB("mongodb://localhost:27017/")
+    NEWS_DB=fake      — in-memory (по умолчанию)
+    NEWS_DB=postgres  — PostgreSQL, DSN в POSTGRES_DSN
+    NEWS_DB=mongo     — MongoDB, URI в MONGO_URI
+    """
+    backend = os.getenv("NEWS_DB", "fake").strip().lower()
+
+    if backend == "postgres":
+        try:
+            from storage.postgres_db import PostgresDB
+        except ModuleNotFoundError:
+            from python_news_app.storage.postgres_db import PostgresDB
+        dsn = os.getenv("POSTGRES_DSN", "postgres://postgres:postgres@localhost:5432/posts")
+        return PostgresDB(dsn)
+
+    if backend == "mongo":
+        try:
+            from storage.mongo_db import MongoDB
+        except ModuleNotFoundError:
+            from python_news_app.storage.mongo_db import MongoDB
+        uri = os.getenv("MONGO_URI", "mongodb://localhost:27017/")
+        return MongoDB(uri, db_name=os.getenv("MONGO_DB", "go-news"))
+
+    if backend != "fake":
+        raise ValueError(f"unknown NEWS_DB={backend!r} (expected: fake, postgres, mongo)")
+
+    return FakeDB()
+
+
+def main():
+    db = make_db()
+    print(f"DB backend: {type(db).__name__}")
 
     api = create_app(db)
-    api.serve(host="0.0.0.0", port=8080)
+    api.serve(
+        host=os.getenv("HOST", "0.0.0.0"),
+        port=int(os.getenv("PORT", "8080")),
+    )
 
 
 if __name__ == "__main__":
