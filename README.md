@@ -52,7 +52,7 @@ python_news_app/
 - Python 3.10+;
 - для FakeDB внешние зависимости не нужны;
 - для PostgreSQL: сервер PostgreSQL и драйвер `psycopg` 3 (`pip install "psycopg"`);
-- для MongoDB: сервер MongoDB и драйвер `pymongo` (`sudo apt install python3-pymongo` или `pip install pymongo`);
+- для MongoDB: установленный сервер MongoDB (локально — 8.0, уже запущен как сервис) и драйвер `pymongo` (`pip install pymongo`);
 - `curl` — для проверки запросов.
 
 ## Запуск
@@ -91,43 +91,35 @@ python3 server.py
 
 ### MongoDB
 
-`mongod` не входит в стандартные репозитории Ubuntu 26.04, поэтому его нужно установить отдельно. Если MongoDB уже установлена как сервис — просто запустите её:
+```
+# установка сервера, инструментов и shell
+sudo apt update
+sudo apt install -y mongodb-org mongodb-mongosh
 
-```bash
-sudo systemctl start mongod
-sudo apt install -y python3-pymongo   # или: pip install pymongo
+# запуск и автозапуск
+sudo systemctl enable --now mongod
 ```
 
-Если `mongod: command not found`, можно поднять локальный portable-экземпляр без root (вариант, который использовался при проверке):
+
+#### Запуск
 
 ```bash
-# 1. Скачать MongoDB 4.4 и библиотеку libssl1.1 (нужна на Ubuntu 24.04+)
-mkdir -p .devdb
-cd .devdb
-curl -sSL -O https://fastdl.mongodb.org/linux/mongodb-linux-x86_64-ubuntu2004-4.4.29.tgz
-tar xzf mongodb-linux-x86_64-ubuntu2004-4.4.29.tgz
-curl -sSL -O http://security.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2.24_amd64.deb
-mkdir -p libssl11
-dpkg-deb -x libssl1.1_1.1.1f-1ubuntu2.24_amd64.deb libssl11
-cd ..
+# проверка, что сервис работает (порт 127.0.0.1:27017)
+sudo systemctl status mongod
+mongosh --quiet --eval 'db.runCommand({ ping: 1 })'
 
-# 2. Запустить mongod (каталог данных нужно создать заранее — mongod его не создаёт)
-mkdir -p .devdb/mongo-data
-LD_LIBRARY_PATH=$PWD/.devdb/libssl11/usr/lib/x86_64-linux-gnu \
-  .devdb/mongodb-linux-x86_64-ubuntu2004-4.4.29/bin/mongod \
-  --dbpath $PWD/.devdb/mongo-data --port 27017 --bind_ip 127.0.0.1 \
-  --fork --logpath $PWD/.devdb/mongod.log
+# драйвер Python (в venv проекта)
+pip install pymongo
 
-sudo apt install -y python3-pymongo   # или: pip install pymongo
-
-# 3. Запуск приложения
+# запуск приложения
 NEWS_DB=mongo \
 MONGO_URI='mongodb://localhost:27017/' \
 MONGO_DB='go-news' \
 python3 server.py
 ```
 
-> Версии MongoDB 5.0+ требуют AVX/AVX2. Если в виртуальной машине их нет (проверка: `lscpu | grep -o avx`), используйте 4.4, как в примере выше.
+
+> `pymongo` должен быть доступен тому интерпретатору, которым запускается сервер. Если драйвер поставлен в venv проекта, сначала выполните `source venv/bin/activate`.
 
 
 ## Тесты
@@ -192,7 +184,7 @@ PGPASSWORD=postgres psql "postgres://postgres:postgres@localhost:5432/posts" \
 
 ```bash
 # запуск API
-NEWS_DB=mongo MONGO_URI='mongodb://localhost:27017/' python3 server.py
+NEWS_DB=mongo MONGO_URI='mongodb://localhost:27017/' MONGO_DB='go-news' python3 server.py
 
 # те же запросы, что и для FakeDB
 curl -s http://localhost:8080/posts
@@ -210,10 +202,7 @@ curl -s -w '\nHTTP %{http_code}\n' -X PUT http://localhost:8080/posts \
 curl -s -w '\nHTTP %{http_code}\n' -X DELETE http://localhost:8080/posts \
   -H 'Content-Type: application/json' -d '{"ID":9001}'
 
-# проверка напрямую через pymongo
-python3 - <<'PY'
-from pymongo import MongoClient
-posts = list(MongoClient("mongodb://localhost:27017/")["go-news"]["posts"].find({}, {"_id": 0}))
-print(posts)
-PY
+# проверка напрямую через mongosh
+mongosh --quiet 'mongodb://localhost:27017/go-news' \
+  --eval 'db.posts.find({}, {_id: 0}).toArray()'
 ```
