@@ -1,4 +1,5 @@
 import json
+import ssl
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
@@ -60,7 +61,16 @@ class API:
 
         return Handler
 
-    def serve(self, host="0.0.0.0", port=8080):
+    def serve(self, host="0.0.0.0", port=8080, certfile=None, keyfile=None):
         server = ThreadingHTTPServer((host, port), self.handler_class())
-        print(f"Server listening on http://localhost:{port}")
+
+        scheme = "http"
+        if certfile:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
+            context.load_cert_chain(certfile=certfile, keyfile=keyfile)
+            server.socket = context.wrap_socket(server.socket, server_side=True)
+            scheme = "https"
+
+        print(f"Server listening on {scheme}://localhost:{port}")
         server.serve_forever()

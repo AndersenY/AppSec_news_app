@@ -48,10 +48,17 @@ def main():
     db = make_db()
     print(f"DB backend: {type(db).__name__}")
 
+    certfile = os.getenv("TLS_CERT") or None
+    keyfile = os.getenv("TLS_KEY") or None
+    if bool(certfile) != bool(keyfile):
+        raise ValueError("TLS_CERT and TLS_KEY must be set together")
+
     api = create_app(db)
     api.serve(
         host=os.getenv("HOST", "0.0.0.0"),
         port=int(os.getenv("PORT", "8080")),
+        certfile=certfile,
+        keyfile=keyfile,
     )
 
 
