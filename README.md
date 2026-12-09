@@ -59,6 +59,54 @@ python_news_app/
 
 Все команды выполняются из корня проекта. Хранилище выбирается переменной `NEWS_DB` (`fake` по умолчанию). Порт задаётся `PORT` (по умолчанию `8080`), адрес — `HOST` (по умолчанию `0.0.0.0`).
 
+### Docker Compose: nginx + приложение + PostgreSQL
+
+Поднимает весь стек одной командой: `nginx` принимает HTTPS и проксирует в приложение, приложение работает с PostgreSQL, наружу опубликован только nginx.
+
+```bash
+# один раз: сгенерировать пароль БД и TLS-сертификат (файлы не попадают в git)
+./scripts/bootstrap.sh
+
+# собрать образ и запустить стек
+docker compose up -d --build
+
+# проверить, что все контейнеры healthy
+docker compose ps
+```
+
+Проверка:
+
+```bash
+# чтение
+curl -k https://localhost/posts
+
+# запись в БД через API
+curl -k -X POST https://localhost/posts \
+  -H 'Content-Type: application/json' \
+  -d '{"ID":9001,"Title":"Compose Test","Content":"ok","AuthorID":9001,"AuthorName":"Tester"}'
+
+# проверка записи напрямую в БД
+docker compose exec db psql -U postgres -d posts \
+  -c 'SELECT id, title FROM posts WHERE id = 9001;'
+```
+
+Как устроено:
+
+- **nginx** — единственный сервис с `ports`: 80 (редирект на HTTPS) и 443.
+- **app** и **db** не публикуют порты на хост, доступны только внутри сети `appnet`.
+- пароль PostgreSQL и TLS-ключ передаются через `secrets:` (файлы `secrets/` и `certs/`), а не лежат в `compose.yaml`;
+- `schema.sql` применяется автоматически при первом старте БД (на пустом томе `pgdata`);
+- `depends_on` + `healthcheck` гарантируют, что приложение стартует после готовности БД.
+
+Порты на хосте задаются в `.env` (см. `.env.example`): если 443 занят, например GitLab, поставьте `APP_HTTPS_PORT=8443` и обращайтесь на `https://localhost:8443`.
+
+Остановка:
+
+```bash
+docker compose down       # остановить и удалить контейнеры, данные БД сохранятся
+docker compose down -v    # вместе с томом БД (данные будут потеряны)
+```
+
 ### HTTPS
 
 Сервер умеет работать по HTTPS напрямую: если заданы `TLS_CERT` и `TLS_KEY`, он поднимает TLS и принимает только защищённые соединения.

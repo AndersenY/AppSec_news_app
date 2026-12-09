@@ -4,9 +4,6 @@ FROM python:3.12-slim
 # директория внутри контейнера
 WORKDIR /app
 
-# логи сразу попадают в docker logs без буферизации
-ENV PYTHONUNBUFFERED=1
-
 # копируем проект внутрь контейнера
 COPY . .
 

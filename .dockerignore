@@ -6,7 +6,11 @@ __pycache__/
 .gitignore
 Dockerfile
 .dockerignore
+compose.yaml
 docker-compose*.yml
+.env
+.env.*
+secrets/
 README.md
 certs/
 

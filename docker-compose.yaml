@@ -1,0 +1,159 @@
+
+
+# Имя проекта
+name: appsec-news
+
+# Описание контейнеров
+services:
+
+  # ------- PostgreSQL -------
+  db:
+    # образ для PostgreSQL
+    image: postgres:16-alpine
+    # Несекретные параметры 
+    environment:
+      # Имя базы, которую создаст Postgres при первом старте
+      POSTGRES_DB: posts
+      # Пользователь базы
+      POSTGRES_USER: postgres
+      # Пароль читается из файла секрета
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    # Что монтируется в контейнер
+    volumes:
+      # Именованный том с данными
+      - pgdata:/var/lib/postgresql/data
+      # Схема применяется один раз при пустом томе данных для заполнения
+      - ./schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro,Z
+    # Секрет с паролем 
+    secrets:
+      - db_password
+    # Проверка готовности БД принимать подключения
+    healthcheck:
+      # pg_isready возвращает 0, когда сервер реально готов
+      test: ["CMD-SHELL", "pg_isready -U postgres -d posts"]
+      # Как часто проверять
+      interval: 5s
+      # Сколько ждать ответа
+      timeout: 3s
+      # Сколько неудачных попыток допустимо
+      retries: 10
+    # Перезапускать контейнер после падения, но не после ручной остановки
+    restart: unless-stopped
+    # Подключаем сервис к общей внутренней сети
+    networks:
+      # Имя сети из блока networks внизу
+      - appnet
+
+  # ------- Приложение -------
+  app:
+    # Собираем образ из Dockerfile в корне проекта
+    build:
+      # Контекст сборки
+      context: .
+      # Используемый Dockerfile
+      dockerfile: Dockerfile
+    # Конфигурация приложения через переменные окружения
+    environment:
+      # Выбираем PostgreSQL как хранилище
+      NEWS_DB: postgres
+      # Приложение слушает все интерфейсы внутри контейнера
+      HOST: 0.0.0.0
+      # Внутренний порт приложения
+      PORT: "8080"
+      # Имя сервиса БД, который резолвится Docker DNS внутри сети
+      POSTGRES_HOST: db
+      # Порт PostgreSQL
+      POSTGRES_PORT: "5432"
+      # Пользователь БД
+      POSTGRES_USER: postgres
+      # Имя БД
+      POSTGRES_DB: posts
+      # Путь к секрету
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets:
+      # Имя секрета из блока secrets внизу
+      - db_password
+    # Порядок запуска. app стартует после реальной готовности БД
+    depends_on:
+      # Зависимость от сервиса db
+      db:
+        # Ждать успешного healthcheck
+        condition: service_healthy
+    # Проверка, что приложение слушает свой порт
+    healthcheck:
+      # Открываем TCP-соединение на localhost внутри контейнера
+      test: ["CMD", "python3", "-c", "import socket; socket.create_connection(('127.0.0.1', 8080), 2).close()"]
+      # Интервал проверки
+      interval: 5s
+      # Таймаут проверки
+      timeout: 3s
+      # Число допустимых неудач
+      retries: 10
+    # Перезапуск после падения
+    restart: unless-stopped
+    # Общая сеть с nginx и БД
+    networks:
+      # Имя сети
+      - appnet
+
+  # ------- nginx: HTTPS-вход -------
+  nginx:
+    # Образ nginx
+    image: nginx:stable-alpine
+    # Публикуем порты на хост
+    ports:
+      # HTTP-порт хоста -> HTTP-порт контейнера
+      - "${APP_HTTP_PORT:-80}:80"
+      # HTTPS-порт хоста -> HTTPS-порт контейнера
+      - "${APP_HTTPS_PORT:-443}:443"
+    # Монтируем конфиг виртуального хоста
+    volumes:
+      - ./nginx/app.conf:/etc/nginx/conf.d/default.conf:ro,Z
+    # Сертификаты монтируются как секреты в нужные nginx пути
+    secrets:
+      # Публичный сертификат
+      - source: tls_cert
+        # Куда положить файл внутри контейнера (путь из nginx/app.conf)
+        target: /etc/nginx/ssl/cert.pem
+      # Приватный ключ
+      - source: tls_key
+        # Путь к ключу внутри контейнера
+        target: /etc/nginx/ssl/key.pem
+    # nginx запускается после готовности приложения
+    depends_on:
+      # Зависимость от app
+      app:
+        # Ждать успешного healthcheck приложения
+        condition: service_healthy
+    # Перезапуск после падения
+    restart: unless-stopped
+    # Общая сеть, nginx должен резолвить имя app
+    networks:
+      - appnet
+
+# Именованные тома Docker
+volumes:
+  # Том для данных PostgreSQL
+  pgdata:
+
+# Внутренняя сеть для связи сервисов по именам
+networks:
+  # Имя сети, на которое ссылаются сервисы
+  appnet:
+    # Стандартный bridge
+    driver: bridge
+
+# Секреты
+secrets:
+  # Пароль PostgreSQL
+  db_password:
+    # Файл генерируется scripts/bootstrap.sh и не коммитится в git
+    file: ./secrets/db_password.txt
+  # Публичный TLS-сертификат
+  tls_cert:
+    # Файл генерируется scripts/gen_cert.sh и не коммитится в git
+    file: ./certs/cert.pem
+  # Приватный TLS-ключ.
+  tls_key:
+    # Файл генерируется scripts/gen_cert.sh и не коммитится в git
+    file: ./certs/key.pem
